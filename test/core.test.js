@@ -78,9 +78,12 @@ test('the broker client can only read prices', async () => {
   const o = client(async (url, init) => { seen.push([init.method, new URL(url).pathname]); return json({ accounts: [{ id: ACC }], instruments: [{ name: 'EUR_USD', type: 'CURRENCY', displayPrecision: 5 }, { name: 'XAU_USD', type: 'METAL', displayPrecision: 3 }], candles: [] }); });
   assert.deepEqual(await o.instruments(), [{ name: 'EUR_USD', precision: 5 }]);
   await o.candles('EUR_USD', 5, 10, 20);
+  await o.recent('EUR_USD', 5, 10);
   await assert.rejects(o.candles('EUR_USD/../../accounts/x/orders', 5, 10, 20), /Blocked/);
+  await assert.rejects(o.recent('EUR_USD/../../accounts/x/orders', 5, 10), /Blocked/);
+  assert.ok(seen.every(([, path]) => /^\/v3\/(accounts(\/[^/]+\/instruments)?|instruments\/EUR_USD\/candles)$/.test(path)));
   assert.ok(seen.every(([m]) => m === 'GET'));
-  assert.deepEqual(Object.keys(o).sort(), ['candles', 'instruments']);
+  assert.deepEqual(Object.keys(o).sort(), ['candles', 'instruments', 'recent']);
 });
 test('a key for another service is never sent to the broker', () => {
   const never = () => { throw new Error('sent'); };

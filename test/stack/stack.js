@@ -8,6 +8,8 @@ import { createOanda } from '../../supabase/functions/_shared/oanda.js';
 import { backfill, collectLatest, scanWeeks } from '../../supabase/functions/_shared/collector.js';
 import { decode } from '../../supabase/functions/_shared/codec.js';
 import { isMarketOpen } from '../../supabase/functions/_shared/time.js';
+import { PLAN } from '../../supabase/functions/_shared/rules.js';
+import { watchMinute } from '../../supabase/functions/_shared/watcher.js';
 
 const sql = (q) => execFileSync('psql', [process.env.DB, '-Atc', q], { encoding: 'utf8' }).trim();
 const REST = process.env.FX_REST_URL, OWNER = '11111111-1111-1111-1111-111111111111', OTHER = '22222222-2222-2222-2222-222222222222';
@@ -26,7 +28,7 @@ const broker = createServer((req, res) => {
   const f = fault(url, pair); if (f) return send(f, { errorMessage: 'broken for 001-004-1234567-001 test-token-not-real' });
   if (url.pathname === '/v3/accounts') return send(200, { accounts: [{ id: '001-004-1234567-001' }] });
   if (url.pathname.endsWith('/instruments')) return send(200, { instruments: PAIRS.map((name) => ({ name, type: 'CURRENCY', displayPrecision: name.endsWith('JPY') ? 3 : 5 })) });
-  const from = url.searchParams.get('from') / 60, to = url.searchParams.get('to') / 60, dp = pair.endsWith('JPY') ? 3 : 5;
+  const from = url.searchParams.get('from') / 60, to = url.searchParams.has('to') ? url.searchParams.get('to') / 60 : from + Number(url.searchParams.get('count')), dp = pair.endsWith('JPY') ? 3 : 5;
   if (to - from > 5000) return send(400, { errorMessage: 'too many candles' });
   const candles = [], nowMin = Math.floor(clock / 60000);
   for (let m = from; m < to && m <= nowMin; m++) if (quoted(pair, m)) {
@@ -156,5 +158,63 @@ test('only the owner can read, and nobody signed in can write', async () => {
     const args = { invoke_collector: { p_task: 'x' }, verify_collector_key: { p_key: 'x' }, record_failure: { p_instrument: 'EUR_USD', p_error: 'x' }, take_lease: { p_name: 'x', p_holder: OWNER, p_seconds: 1 }, save_candle_day: { p_instrument: 'EUR_USD', p_day: '2026-01-01', p_expected: 0, p_n: 1, p_first: '2026-01-01', p_last: '2026-01-01', p_precision: 5, p_data: 'x' } }[f];
     assert.equal((await as(`rpc/${f}`, OWNER, { method: 'POST', body: JSON.stringify(args) })).status, 403, f);
   }
+});
+// --- Live watcher, against the real database with a fake broker and a fake clock ---
+const V = PLAN.id;
+let wclock, tape, down = false;
+const fakeBroker = { recent: async (p, precision, from) => { if (down) throw new Error('OANDA 503: broken'); const nowMin = Math.floor(wclock / 60000), rows = []; for (let m = from; m < nowMin; m++) rows.push(tape(p, m)); return { rows: rows.slice(0, 500), live: tape(p, nowMin) }; } };
+const watchRun = (extra = {}) => watchMinute({ store: { ...store, ...extra }, oanda: fakeBroker, now: () => wclock, sleep: async (ms) => { wclock += ms; } });
+const wbar = (m, c, prev = c, sp = 10) => [m, prev, Math.max(prev, c), Math.min(prev, c), c, prev + sp, Math.max(prev, c) + sp, Math.min(prev, c) + sp, c + sp, 5];
+const T = Date.parse('2026-12-22T12:00:00Z') / 60000; // Tuesday noon
+// Everything is calm, then EUR/GBP breaks upwards at T and carries on to its target.
+const calmly = (m) => 100000 + (m % 2 ? 1 : -1) * (m < T - 60 ? 40 : 5);
+const story = (p, m) => { const f = (x) => (p !== 'EUR_GBP' || x < T ? calmly(x) : x <= T + 2 ? 100100 : 100100 + (x - T - 2) * 50); return wbar(m, f(m), f(m - 1)); };
+test('watcher: records a setup once, with both decisions and reasons', async () => {
+  sql(`insert into instruments (name, precision, active) select x, 5, false from unnest('{${PLAN.pairs}}'::text[]) x on conflict do nothing`);
+  sql(`insert into watch_versions (id, plan, summary) values ('${V}', '${JSON.stringify(PLAN)}', 'test')`);
+  tape = story; wclock = (T + 1) * 60000;
+  const r = await watchRun(); assert.deepEqual([r.looks, r.opened, r.closed, r.error, r.minutes], [6, 1, 0, null, 1]);
+  assert.equal(sql('select rule, pair, side, opened, entry, eligible from watch_signals'), `breakout|EUR_GBP|1|${T + 1}|100110|t`);
+  assert.equal(sql('select book, taken, notional > 0, length(reason) > 10 from watch_decisions order by 1'), 'learning|t|t|t\nsteady|t|t|t');
+  wclock = (T + 1) * 60000; assert.equal((await watchRun()).opened, 0);         // the same minute again
+  wclock = (T + 2) * 60000; assert.equal((await watchRun()).opened, 0);
+  assert.equal(sql('select count(*) from watch_signals'), '1');
+});
+test('watcher: after an outage it catches up from the minutes it missed, and closes once', async () => {
+  down = true; wclock = (T + 3) * 60000; const bad = await watchRun(); assert.match(bad.error, /28 of 28.*503/); assert.equal(sql('select count(*) from watch_signals where closed is null'), '1'); down = false;
+  wclock = (T + 90) * 60000; const r = await watchRun(); assert.equal(r.closed, 1);
+  const [closed, reason, result] = sql('select closed, reason, result_bp from watch_signals').split('|');
+  assert.equal(reason, 'target'); assert.ok(Number(closed) < T + 30, 'closed at the true minute, not when the watcher came back');
+  assert.equal(sql(`select bool_and(abs(d.pnl - d.notional * ${result} / 10000) < 1e-6) from watch_decisions d`), 't');
+  assert.equal(await store.rpc('watch_close', { p_id: 1, p: { closed: T + 95, result_bp: 1 } }), false);
+  const { books, stats } = await store.rpc('watch_load', { p_version: V });
+  assert.ok(Math.abs(books.learning.equity - 500 - Number(sql(`select pnl from watch_decisions where book='learning' limit 1`))) < 1e-6); assert.equal(stats.breakout.n, 1); assert.equal(books.learning.trades, 1);
+});
+test('watcher: two at once cannot double up, and it rests when the market is closed', async () => {
+  wclock = (T + 91) * 60000; const h = crypto.randomUUID(); await store.lease('watch', h, 60);
+  assert.deepEqual(await watchRun(), { skipped: 'already running' }); await store.release('watch', h);
+  wclock = Date.parse('2026-12-26T12:00:00Z'); assert.deepEqual(await watchRun(), { skipped: 'market closed' });
+});
+test('watcher: records cannot be rewritten, activity adds up, and the daily report reads properly', async () => {
+  for (const q of ["update watch_signals set result_bp=99", "delete from watch_signals", "update watch_decisions set pnl=99", "update watch_decisions set taken=false", "update watch_versions set summary='x'", "delete from watch_versions"]) assert.throws(() => sql(q), /cannot be changed/, q);
+  assert.equal(sql(`select sum(runs), sum(failed_runs) from watch_hours`), '5|1');
+  assert.ok(Number(sql(`select sum((reasons->'no setup'->>'EUR_USD')::int) from watch_hours`)) >= 3);
+  const t = sql(`select write_daily_report('${V}', '2026-12-22')`); console.log(t);
+  assert.match(t, /Learning account: 1 trade, 1 won, \+£\d/); assert.match(t, /Setups found: 1\./); assert.match(t, /Still gathering/);
+  sql(`select write_daily_report('${V}', '2026-12-22')`); assert.equal(sql('select count(*) from daily_reports'), '1');
+  assert.match(sql(`select write_daily_report('${V}', '2026-12-21')`), /0 trades/);
+});
+test('watcher: only the owner sees it, nobody signed in can change it, and the schedule has its own off switch', async () => {
+  const as = (path, sub, body) => fetch(`${REST}/${path}`, { method: body ? 'POST' : 'GET', body, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${jwt('authenticated', sub)}` } });
+  const mine = await (await as('rpc/live', OWNER)).json(); assert.equal(mine.signals.length, 1); assert.equal(mine.signals[0].decisions.learning.taken, true); assert.equal(mine.reports.length, 2);
+  assert.equal(await (await as('rpc/live', OTHER)).json(), null);
+  for (const t of ['watch_versions', 'watch_signals', 'watch_decisions', 'watch_hours', 'daily_reports']) assert.deepEqual(await (await as(t, OTHER)).json(), [], t);
+  assert.equal((await as('rpc/watch_close', OWNER, '{"p_id":1,"p":{}}')).status, 403); assert.equal((await as('rpc/invoke_watcher', OWNER, '{}')).status, 403);
+  sql('truncate net.sent'); sql(`update settings set function_url='http://fn/functions/v1/collector'`); sql('select invoke_watcher()'); assert.equal(sql('select url, body from net.sent'), 'http://fn/functions/v1/watcher|{"task": "watch"}');
+  sql('truncate net.sent; update settings set function_url=null'); sql('select invoke_watcher()'); assert.equal(sql('select count(*) from net.sent'), '0');
+});
+test('the broker client returns the minute in progress separately from finished ones', async () => {
+  clock = Date.parse('2026-12-22T12:00:30Z'); const r = await oanda().recent('EUR_USD', 5, T - 5);
+  assert.deepEqual(r.rows.map((x) => x[0]), [T - 5, T - 4, T - 3, T - 2, T - 1]); assert.equal(r.live[0], T); assert.equal(r.live[4], priceAt('EUR_USD', T));
 });
 test('the broker only ever received GET requests', () => assert.deepEqual([...methods], ['GET']));

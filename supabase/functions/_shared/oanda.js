@@ -62,6 +62,21 @@ export function createOanda({ token, accountId, env = 'live', baseUrl, fetchImpl
     return n;
   };
 
+  function read(body, precision, from, to) {
+    const rows = [];
+    let firstIncomplete = null, live = null;
+    for (const c of body.candles ?? []) {
+      const m = Math.floor(Number(c.time) / 60);
+      if (!Number.isSafeInteger(m)) throw new OandaError('Unreadable candle time');
+      if (m < from || m >= to) continue;
+      if (!c.bid || !c.ask) throw new OandaError('Candle is missing bid or ask');
+      const p = (s) => [s.o, s.h, s.l, s.c].map((x) => scale(x, precision)), row = () => [m, ...p(c.bid), ...p(c.ask), c.volume];
+      if (c.complete) rows.push(row());
+      else { firstIncomplete = Math.min(firstIncomplete ?? m, m); live = row(); }
+    }
+    return { rows, firstIncomplete, live };
+  }
+
   return {
     async instruments() {
       if (!account) {
@@ -86,18 +101,12 @@ export function createOanda({ token, accountId, env = 'live', baseUrl, fetchImpl
         granularity: GRANULARITY[step], price: 'BA', from: from * 60, to: to * 60,
         ...(step === 1440 ? { dailyAlignment: 11, alignmentTimezone: 'America/New_York' } : {}),
       });
-      const rows = [];
-      let firstIncomplete = null;
-      for (const c of body.candles ?? []) {
-        const m = Math.floor(Number(c.time) / 60);
-        if (!Number.isSafeInteger(m)) throw new OandaError('Unreadable candle time');
-        if (m < from || m >= to) continue;
-        if (!c.complete) { firstIncomplete = Math.min(firstIncomplete ?? m, m); continue; }
-        if (!c.bid || !c.ask) throw new OandaError('Candle is missing bid or ask');
-        const p = (s) => [s.o, s.h, s.l, s.c].map((x) => scale(x, precision));
-        rows.push([m, ...p(c.bid), ...p(c.ask), c.volume]);
-      }
+      const { rows, firstIncomplete } = read(body, precision, from, to);
       return { rows, firstIncomplete };
+    },
+    // One-minute candles from `from` until now (at most 500), plus the minute still in progress, whose close is the current quote.
+    async recent(name, precision, from) {
+      return read(await get(`/v3/instruments/${name}/candles`, { granularity: 'M1', price: 'BA', from: from * 60, count: 500 }), precision, from, Infinity);
     },
   };
 }

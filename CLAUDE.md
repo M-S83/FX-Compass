@@ -6,3 +6,4 @@
 - Do not merge results from overlapping scans, invent missing values, or describe a backtest as profit.
 - Changing a rule means a new `RULE` name in `scan.js`; old results stay.
 - Run `npm test` and `npm run test:stack` after changes. British English, plain words in the interface.
+- Live watcher: pretend money only. Changing its rules, limits or learning means a new `PLAN.id` in `rules.js` and a new `watch_versions` row.

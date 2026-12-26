@@ -31,4 +31,7 @@ table.grid td.d{padding:3px 1.5px}table.grid th.d{padding:4px 0;font-weight:400;
 .usable{background:var(--c-usable)}.partial,.thin,.in_progress{background:var(--c-partial)}.in_progress{opacity:.55}.no_quotes{background:var(--c-none)}.not_downloaded{background:none;border:1px solid var(--line)}
 .key{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:.9rem;padding:0;list-style:none}.key li{display:flex;gap:6px;align-items:center}
 .note{white-space:pre-wrap;overflow-wrap:anywhere;max-width:75ch}
-@media (max-width:30rem){nav{gap:0;justify-content:space-between}nav a{padding:11px 5px;font-size:.93rem}.safe{order:3;flex-basis:100%}header button{margin-left:auto}}
+ul.trades{list-style:none;margin:0;padding:0;border:1px solid var(--line);border-radius:10px;background:var(--card)}
+.trades li{padding:12px 14px;border-bottom:1px solid var(--line)}.trades li:last-child{border-bottom:0}
+.trades p{margin:2px 0}.trades p.top{max-width:none}.trades .top{display:flex;flex-wrap:wrap;gap:2px 14px;justify-content:space-between;font-weight:600}
+@media (max-width:30rem){nav a{padding:11px 8px;font-size:.93rem}.safe{order:3;flex-basis:100%}header button{margin-left:auto}}

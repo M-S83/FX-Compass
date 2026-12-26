@@ -3,7 +3,7 @@ import { classifyDay, dayFromString, dayOf, dayString, freshness, isMarketOpen, 
 
 const $ = (id) => document.getElementById(id);
 const db = window.supabase.createClient(config.url, config.key);
-let data = null, notes = [], details = new Map(), chosen = { scan: null, horizon: 5 };
+let data = null, live = null, notes = [], details = new Map(), chosen = { scan: null, horizon: 5 };
 
 // Builds elements with textContent only, so stored text can never become markup.
 function el(tag, attrs = {}, ...kids) {
@@ -35,7 +35,50 @@ function coverage() {
   return { now, days, rows, usablePairs: rows.filter((r) => r.usable).length, usableDates };
 }
 
+const RULES = { breakout: 'Breakout from a quiet hour', open: 'Market open', laggard: 'Lagging pair' };
+const BLOCKS = { morning: 'before noon', afternoon: 'noon to 4pm', late: 'after 4pm' };
+const money = (x) => `${x < 0 ? '−' : ''}£${Math.abs(x).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const gain = (x) => (Math.abs(x) < 0.005 ? '£0.00' : `${x > 0 ? '+' : ''}${money(x)}`);
+const tone = (x) => (x > 0 ? 'good' : x < 0 ? 'bad' : '');
+const at = (m) => when(m * 60000);
+const ENDED = { stop: 'hit its stop', target: 'reached its target', time: 'ran out of time' };
+function signalItem(s) {
+  const d = s.decisions.learning, c = s.decisions.steady, p = (x) => (x / 10 ** s.precision).toFixed(s.precision);
+  return el('li', {},
+    el('p', { class: 'top' }, el('span', {}, `${s.side > 0 ? 'Buy' : 'Sell'} ${pairName(s.pair)}`), !s.closed ? el('span', {}, d.taken || c.taken ? 'Open' : 'Following') : el('span', { class: tone(s.result_bp) }, d.taken ? gain(d.pnl) : `${bp(s.result_bp)} bp`)),
+    el('p', {}, s.why),
+    el('p', { class: 'dim' }, `${at(s.opened)}. ${RULES[s.rule] ?? s.rule}. Entry ${p(s.entry)}, stop ${p(s.stop)}, target ${p(s.target)}.`),
+    el('p', {}, d.taken ? `Learning account: ${money(d.notional)} position. ${d.reason}` : `Learning account stayed out. ${d.reason}`),
+    c.taken !== d.taken && el('p', { class: 'dim' }, c.taken ? 'The comparison account took it.' : `The comparison account stayed out. ${c.reason}`),
+    s.closed && el('p', { class: 'dim' }, `It ${ENDED[s.reason]} at ${at(s.closed)}: ${bp(s.result_bp)} bp after costs (${s.lesson}).`));
+}
+
 const views = {
+  live() {
+    if (!live) return [el('p', { class: 'lead' }, 'The live watcher has not been set up yet.')];
+    const open = isMarketOpen(minuteOf(Date.now())), quiet = live.last_at ? (Date.now() - Date.parse(live.last_at)) / 60000 : Infinity;
+    const [lead, t] = !open ? ['The market is closed. Watching starts again when it opens.', ''] : quiet > 4 ? [`Watching has stopped. Last look: ${when(live.last_at)}.`, 'bad']
+      : live.today.failed_runs ? ['Watching, with some problems in the last day.', 'warn'] : ['Watching all 28 pairs.', 'good'];
+    const now = live.signals.filter((s) => !s.closed && (s.decisions.learning.taken || s.decisions.steady.taken)), rest = live.signals.filter((s) => !now.includes(s)), b = live.books;
+    const start = 500, box = (name, x) => fact(name, money(x.equity), `${gain(x.equity - start)} overall, ${plural(x.trades, 'finished trade')}, ${x.wins} won`);
+    return [
+      el('p', { class: `lead ${t}` }, lead),
+      live.today.failed_runs > 0 && el('p', { class: 'dim' }, live.today.last_error),
+      el('p', {}, 'Pretend money, real prices. No real orders are placed.'),
+      el('dl', {}, box('Learning account', b.learning), box('Comparison account', b.steady), fact('Today', gain(b.learning.dayPnl), 'learning account'), fact('Minutes checked', num(live.today.minutes), 'last 24 hours')),
+      el('p', { class: 'dim' }, 'Both start with £500 and see the same setups. The learning account avoids setups that have been losing. The comparison account does not, so the gap shows whether learning helps.'),
+      el('h2', {}, 'Open now'), now.length ? el('ul', { class: 'trades' }, now.map(signalItem)) : el('p', {}, 'No open trades. New trades are only considered from 7am London to 3pm New York.'),
+      el('h2', {}, 'What it has learned'),
+      Object.keys(live.stats).length ? table([th('Setup'), th('Results'), th('After costs'), th('Now', 'text')], Object.entries(live.stats).flatMap(([rule, r]) => {
+        const row = (name, n, sum, base) => { const k = live.learning.shrink, e = base === undefined ? sum / (n + k) : base + (sum - n * base) / (n + k); return el('tr', {}, el('td', {}, name), el('td', {}, num(n)), el('td', { class: tone(sum) }, `${bp(sum / n)} bp`), el('td', { class: 'text' }, r.n < live.learning.minExamples ? 'Gathering evidence' : e > 0 ? 'Trading' : 'Mostly avoiding')); };
+        const base = r.sum / (r.n + live.learning.shrink);
+        return [row(RULES[rule] ?? rule, r.n, r.sum), ...Object.entries(r.blocks).map(([k, [n, sum]]) => row(`– ${BLOCKS[k] ?? k}`, n, sum, base))];
+      })) : el('p', {}, 'Nothing yet. It learns from every finished setup, including ones it did not trade.'),
+      el('h2', {}, 'Latest setups'), rest.length ? el('ul', { class: 'trades' }, rest.slice(0, 40).map(signalItem)) : el('p', {}, 'None recorded yet.'),
+      el('p', { class: 'dim' }, `Rules ${live.version}, running since ${date(live.started_at)}. One basis point (bp) is 0.01% of the position.`),
+    ];
+  },
+  reports: () => (live?.reports.length ? live.reports.flatMap((r) => [el('h2', {}, date(r.day + 'T12:00:00Z')), el('div', { class: 'note' }, r.body)]) : [el('p', { class: 'lead' }, 'No daily reports yet.'), el('p', {}, 'One is written each weekday evening, after the New York close.')]),
   status() {
     const c = coverage(), open = isMarketOpen(c.now), fresh = c.rows.filter((r) => r.fresh === 'fresh').length;
     const age = data.last_ok ? (Date.now() - Date.parse(data.last_ok)) / 60000 : Infinity;
@@ -56,7 +99,7 @@ const views = {
         fact('Last collection', when(data.last_ok), 'London time')),
       failing.length > 0 && [el('h2', {}, 'Pairs needing attention'), table([th('Pair'), th('Failures'), th('Reason', 'text')], failing.map((r) => el('tr', {}, el('td', {}, pairName(r.p.name)), el('td', {}, r.p.failures), el('td', { class: 'text' }, r.p.last_error))))],
       el('h2', {}, 'What this does not tell you'),
-      el('p', {}, 'Nothing here shows a profitable strategy. Results are historical tests, not trades, and no account balance is involved.'),
+      el('p', {}, 'Nothing here shows a profitable strategy. Results are historical tests or pretend trades, and your real balance is not involved.'),
     ];
   },
   coverage() {
@@ -116,20 +159,20 @@ async function loadDetail(id) {
 function fail(e) { $('banner').textContent = `Could not load the latest data (${e.message}). ${data ? 'What you see may be out of date.' : 'Try again shortly.'}`; $('banner').hidden = false; }
 function render() {
   if (!data) return;
-  const v = views[location.hash.slice(1)] ? location.hash.slice(1) : 'status';
+  const v = views[location.hash.slice(1)] ? location.hash.slice(1) : 'live';
   for (const a of $('tabs').children) a.hash === `#${v}` ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
   $('main').replaceChildren(...views[v]().flat(3).filter(Boolean));
 }
 async function refresh() {
   try {
-    const [a, b] = await Promise.all([db.rpc('dashboard'), db.from('notes').select('title,body').order('id')]);
-    if (a.error || b.error) throw a.error ?? b.error;
-    data = a.data; notes = b.data; $('banner').hidden = true; render();
+    const [a, b, c] = await Promise.all([db.rpc('dashboard'), db.from('notes').select('title,body').order('id'), db.rpc('live')]);
+    if (a.error || b.error || c.error) throw a.error ?? b.error ?? c.error;
+    data = a.data; live = c.data; notes = b.data; $('banner').hidden = true; render();
   } catch (e) { fail(e); }
 }
 function show(signedIn) {
   $('login').hidden = signedIn; $('tabs').hidden = !signedIn; $('out').hidden = !signedIn;
-  if (!signedIn) { data = null; details = new Map(); $('main').replaceChildren(); $('banner').hidden = true; }
+  if (!signedIn) { data = null; live = null; details = new Map(); $('main').replaceChildren(); $('banner').hidden = true; }
 }
 let user = null;
 db.auth.onAuthStateChange((_event, session) => {
