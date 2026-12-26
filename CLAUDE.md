@@ -5,7 +5,8 @@
 - When anything is unclear, stop trading and ask a person. Never guess whether an order went through.
 - No borrowing or short selling. Loosening `src/limits.js` needs the owner's agreement.
 - No trading rule is included until one has passed a recorded test. Practice results are not profit.
-- Run `npm test` after changes. British English, plain words in anything the owner reads.
+- Records are in the `trader` schema of the fx-compass Supabase project. Do not change FX tables, functions or jobs from here. Only the owner's say-so allows `trader.resume()`.
+- Run `npm test` and `npm run test:stack` after changes. British English, plain words in anything the owner reads.
 
 ## FX Compass (previous project)
 - The owner replaced its files with this project on 26 December 2026. Its code is in this repository's history at commit `96b6ae5`.

@@ -3,12 +3,14 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { createBroker } from '../src/broker.js';
 import { createTrader } from '../src/trader.js';
-import { memoryStore } from '../src/store.js';
+import { memoryStore, databaseStore } from '../src/store.js';
 import { LIMITS, check } from '../src/limits.js';
 
+// The same tests run against memory (npm test) and a real database (npm run test:stack).
+const newStore = process.env.TRADER_REST ? (await import('./stack/reset.js')).freshStore(databaseStore) : async () => memoryStore();
 const T0 = Date.parse('2026-12-28T10:00:00Z'), T = 'TEST_EQ';
 // A stand-in for Trading 212, answering in the documented format.
-function world() {
+async function world() {
   const w = { t: T0, seen: [], pending: [], history: [], positions: [], cash: 50000, next: 100, mode: 'ok' };
   const json = (x, status = 200) => new Response(JSON.stringify(x), { status });
   const fetchImpl = async (url, init) => {
@@ -36,7 +38,7 @@ function world() {
     if (p) p.quantity += o.quantity; else w.positions.push({ instrument: { ticker: o.ticker }, quantity: o.quantity });
     w.positions = w.positions.filter((x) => x.quantity);
   };
-  w.store = memoryStore(); w.broker = createBroker({ key: 'k', secret: 's', fetchImpl });
+  w.store = await newStore(); w.broker = createBroker({ key: 'k', secret: 's', fetchImpl });
   w.make = () => createTrader({ broker: w.broker, store: w.store, now: () => w.t });
   w.trader = w.make(); w.posts = () => w.seen.filter((s) => s.startsWith('POST')).length;
   w.quotes = (price = 1000) => ({ [T]: { price, at: w.t } });
@@ -45,7 +47,7 @@ function world() {
 const buy = (key, x = {}) => ({ key, ticker: T, currency: 'GBX', quantity: 10, limitPrice: 1000, reason: 'test', ...x });
 
 test('only the practice address is ever contacted, and nothing outside the permitted list', async () => {
-  const w = world();
+  const w = await world();
   await w.trader.place(buy('a'), w.quotes()); await w.trader.stop();
   assert.ok(w.seen.length > 4 && w.seen.every((s) => s.includes(' https://demo.trading212.com/api/v0/equity/')));
   assert.equal(w.init.redirect, 'error');
@@ -54,7 +56,7 @@ test('only the practice address is ever contacted, and nothing outside the permi
   for (const f of readdirSync('src')) assert.doesNotMatch(readFileSync(`src/${f}`, 'utf8'), /live\.trading212/);
 });
 test('buy then sell: the pot follows completed trades, including one filled in two parts', async () => {
-  const w = world();
+  const w = await world();
   assert.equal((await w.trader.place(buy('a'), w.quotes())).sent, true);
   w.fill(2); assert.deepEqual(await w.trader.reconcile(), { settled: true });
   assert.deepEqual(await w.trader.book(w.quotes(1100)), { cash: 400, held: { [T]: 10 }, value: 510 });
@@ -63,13 +65,13 @@ test('buy then sell: the pot follows completed trades, including one filled in t
   assert.deepEqual(await w.trader.book(), { cash: 510, held: {}, value: 510 });
 });
 test('the same order is never sent twice, even at the same moment or after a restart', async () => {
-  const w = world();
+  const w = await world();
   const r = await Promise.all([1, 2, 3].map(() => w.make().place(buy('a'), w.quotes())));
   assert.equal(r.filter((x) => x.sent === true).length, 1); assert.equal(w.posts(), 1);
   w.fill(); assert.equal((await w.make().place(buy('a'), w.quotes())).sent, false); assert.equal(w.posts(), 1);
 });
 test('an order with no clear answer is looked up, never resent', async () => {
-  const w = world(); w.mode = 'timeout';
+  const w = await world(); w.mode = 'timeout';
   const r = await w.trader.place(buy('a'), w.quotes());
   assert.equal(r.sent, 'unknown'); assert.doesNotMatch(JSON.stringify([r, await w.store.orders()]), /SECRET/);
   w.mode = 'ok'; assert.equal((await w.trader.place(buy('b'), w.quotes())).sent, false);
@@ -77,25 +79,25 @@ test('an order with no clear answer is looked up, never resent', async () => {
   w.fill(); assert.equal((await w.trader.reconcile()).settled, true);
 });
 test('a lost order or a possible double order stops trading', async () => {
-  let w = world(); w.mode = 'lost'; await w.trader.place(buy('a'), w.quotes());
+  let w = await world(); w.mode = 'lost'; await w.trader.place(buy('a'), w.quotes());
   await w.trader.reconcile(); assert.equal(await w.store.stopReason(), null);
   w.t += 11 * 60000; await w.trader.reconcile(); assert.match(await w.store.stopReason(), /missing/); assert.equal(w.posts(), 1);
-  w = world(); w.mode = 'twice'; await w.trader.place(buy('a'), w.quotes()); await w.trader.reconcile();
+  w = await world(); w.mode = 'twice'; await w.trader.place(buy('a'), w.quotes()); await w.trader.reconcile();
   assert.match(await w.store.stopReason(), /twice/);
 });
 test('a refused order is recorded and does not block the next one', async () => {
-  const w = world(); w.mode = 'refuse';
+  const w = await world(); w.mode = 'refuse';
   assert.equal((await w.trader.place(buy('a'), w.quotes())).sent, false); w.mode = 'ok';
   assert.equal((await w.trader.place(buy('b'), w.quotes())).sent, true);
 });
 test('unexpected holdings or orders stop trading', async () => {
-  let w = world(); w.positions = [{ instrument: { ticker: 'OTHER' }, quantity: 1 }];
+  let w = await world(); w.positions = [{ instrument: { ticker: 'OTHER' }, quantity: 1 }];
   assert.match((await w.trader.place(buy('a'), w.quotes())).reasons[0], /do not match/); assert.equal(w.posts(), 0);
-  w = world(); w.pending = [{ id: 5, ticker: 'OTHER' }];
+  w = await world(); w.pending = [{ id: 5, ticker: 'OTHER' }];
   assert.match((await w.trader.place(buy('a'), w.quotes())).reasons[0], /did not place/); assert.equal(w.posts(), 0);
 });
 test('the stop button blocks new orders and cancels waiting ones', async () => {
-  const w = world(); await w.trader.place(buy('a'), w.quotes());
+  const w = await world(); await w.trader.place(buy('a'), w.quotes());
   assert.deepEqual(await w.trader.stop(), { stopped: true, notCancelled: [] }); assert.equal(w.pending.length, 0);
   assert.match((await w.trader.place(buy('b'), w.quotes())).reasons[0], /Stopped by the owner/); assert.equal(w.posts(), 1);
   assert.equal((await w.store.orders())[0].status, 'cancelled');
@@ -119,4 +121,13 @@ test('every limit refuses on its own', () => {
   assert.match(why({}, { quote: undefined }), /fresh/); assert.match(why({}, { quote: { price: 1000, at: T0 - LIMITS.quoteAgeMs - 1 } }), /fresh/);
   assert.match(why({}, { quote: { price: 1000, at: T0 + 1 } }), /fresh/);
   assert.equal(why({ quantity: -5 }, { book: { cash: 300, held: { [T]: 5 }, value: 390 } }), '', 'selling stays possible after the loss limit');
+});
+
+test('late news about an order is ignored, and a decision based on old records is refused', async () => {
+  const s = await newStore(), o = (key) => ({ ...buy(key), sentAt: T0, quote: { price: 1000, at: T0 } });
+  assert.equal(await s.claim(o('a'), 1), false); assert.equal(await s.claim(o('a'), 0), true); assert.equal(await s.claim(o('b'), 1), false);
+  await s.update('a', { id: 7, status: 'working' }); await s.update('a', { status: 'unknown', error: 'late' });
+  await s.update('a', { status: 'filled', fills: [{ id: 1, quantity: 10, cash: -100 }] }); await s.update('a', { id: 7, status: 'working' });
+  const [r] = await s.orders(); assert.deepEqual([r.status, r.id, r.sentAt, r.fills[0].cash], ['filled', 7, T0, -100]);
+  assert.equal(await s.claim(o('b'), 0), false); assert.equal(await s.claim(o('b'), 1), true);
 });

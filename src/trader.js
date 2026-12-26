@@ -75,19 +75,19 @@ export function createTrader({ broker, store, limits = LIMITS, now = Date.now })
     let account;
     try { account = await broker.account(); } catch (e) { return no(e.message); }
     const day = new Date(now()).toISOString().slice(0, 10);
-    const sentToday = (await store.orders()).filter((o) => new Date(o.sentAt).toISOString().slice(0, 10) === day).length;
+    const all = await store.orders(), sentToday = all.filter((o) => new Date(o.sentAt).toISOString().slice(0, 10) === day).length;
     const why = check(order, { account, book: await book(quotes), quote: quotes?.[order.ticker], sentToday, now: now() }, limits);
     if (why.length) return no(...why);
     // Written down first, so a crash after this line leaves a trace to follow up, never a silent repeat.
-    if (!(await store.claim({ ...order, status: 'sending', sentAt: now(), quote: quotes[order.ticker], fills: [] }))) return no('This order was already handled, or trading has just stopped');
-    try {
-      const id = await broker.limitOrder(order);
-      await store.update(order.key, { id, status: 'working' });
-      return { sent: true, id };
-    } catch (e) {
+    if (!(await store.claim({ ...order, sentAt: now(), quote: quotes[order.ticker] }, all.length))) return no('This order was already handled, or something has just changed');
+    let id;
+    try { id = await broker.limitOrder(order); } catch (e) {
       await store.update(order.key, { status: e.refused ? 'refused' : 'unknown', error: e.message });
       return e.refused ? no(e.message) : { sent: 'unknown', reasons: ['No clear answer. It will be looked up, not sent again'] };
     }
+    // If this save fails the order stays marked as sending, and is looked up next time.
+    await store.update(order.key, { id, status: 'working' });
+    return { sent: true, id };
   }
 
   // The stop button: block new orders first, then cancel this app's own waiting orders. Holdings are kept.

@@ -1,1 +1,12 @@
-{ "name": "auto-trader", "private": true, "type": "module", "engines": { "node": ">=22" }, "scripts": { "test": "node --test test/*.test.js" } }
+{
+  "name": "auto-trader",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "test:stack": "bash test/stack/run.sh"
+  }
+}
