@@ -12,7 +12,7 @@ export function createStore({ url, key, fetchImpl = fetch }) {
   const rpc = (name, body = {}) => call(`rpc/${name}`, { method: 'POST', body });
   const q = encodeURIComponent;
   return {
-    rpc,
+    rpc, call,
     verifyKey: (k) => rpc('verify_collector_key', { p_key: k }),
     settings: () => call('settings?select=backfill_days').then((r) => r[0]),
     lease: (name, holder, seconds) => rpc('take_lease', { p_name: name, p_holder: holder, p_seconds: seconds }),

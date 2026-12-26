@@ -73,10 +73,10 @@ export function createOanda({ token, accountId, env = 'live', baseUrl, fetchImpl
         .map((i) => ({ name: i.name, precision: i.displayPrecision }))
         .sort((a, b) => a.name.localeCompare(b.name));
     },
-    // Completed bid/ask candles in [from, to). firstIncomplete is where the settled data stops.
-    async candles(name, precision, from, to) {
-      if (!(to > from) || to - from > MAX_WINDOW) throw new OandaError('Bad candle window');
-      const body = await get(`/v3/instruments/${name}/candles`, { granularity: 'M1', price: 'BA', from: from * 60, to: to * 60 });
+    // Completed bid/ask candles in [from, to), one-minute or (step 60) hourly. firstIncomplete is where the settled data stops.
+    async candles(name, precision, from, to, step = 1) {
+      if (![1, 60].includes(step) || !(to > from) || to - from > MAX_WINDOW * step) throw new OandaError('Bad candle window');
+      const body = await get(`/v3/instruments/${name}/candles`, { granularity: step === 60 ? 'H1' : 'M1', price: 'BA', from: from * 60, to: to * 60 });
       const rows = [];
       let firstIncomplete = null;
       for (const c of body.candles ?? []) {
