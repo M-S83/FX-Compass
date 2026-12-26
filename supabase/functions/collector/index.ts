@@ -18,7 +18,7 @@ Deno.serve(async (req) => {
     // A missing token is reported as a failed run on the dashboard rather than vanishing in a log.
     let oanda;
     try {
-      oanda = createOanda({ token: env('OANDA_TOKEN'), accountId: env('OANDA_ACCOUNT_ID'), env: env('OANDA_ENV') ?? 'live', baseUrl: env('FX_TEST_OANDA_URL') });
+      oanda = createOanda({ token: (env('OANDA_TOKEN') ?? env('FX'))?.trim(), accountId: env('OANDA_ACCOUNT_ID'), env: env('OANDA_ENV') ?? 'live', baseUrl: env('FX_TEST_OANDA_URL') });
     } catch (e) {
       const fail = () => Promise.reject(e);
       oanda = { instruments: fail, candles: fail };

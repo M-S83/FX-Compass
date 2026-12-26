@@ -70,7 +70,7 @@ test('merging the same download twice changes nothing', () => {
   assert.deepEqual([m.added, m.revised, m.rows.map((r) => r[0])], [1, 1, [0, 1, 2]]);
 });
 
-const TOKEN = 'secret-token-abc', ACC = '001-004-1234567-001';
+const TOKEN = `${'0a'.repeat(16)}-${'1b'.repeat(16)}`, ACC = '001-004-1234567-001';
 const client = (handler, extra = {}) => createOanda({ token: TOKEN, sleep: async () => {}, fetchImpl: handler, ...extra });
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status });
 test('the broker client can only read prices', async () => {
@@ -81,6 +81,11 @@ test('the broker client can only read prices', async () => {
   await assert.rejects(o.candles('EUR_USD/../../accounts/x/orders', 5, 10, 20), /Blocked/);
   assert.ok(seen.every(([m]) => m === 'GET'));
   assert.deepEqual(Object.keys(o).sort(), ['candles', 'instruments']);
+});
+test('a key for another service is never sent to the broker', () => {
+  const never = () => { throw new Error('sent'); };
+  assert.throws(() => client(never, { token: 'sk-proj-abc' }), (e) => /OpenAI/.test(e.message) && !/abc/.test(e.message));
+  assert.throws(() => client(never, { token: 'something-else' }), (e) => /not in OANDA/.test(e.message) && !/something/.test(e.message));
 });
 test('errors never contain the token or account number', async () => {
   const o = client(async () => json({ errorMessage: `bad ${TOKEN} for ${ACC}` }, 400), { accountId: ACC });

@@ -1,6 +1,7 @@
 // Read-only OANDA v20 client. An OANDA token can place trades, so this file is the only place that uses it and
 // it can send nothing but GET requests to the three data paths listed below.
 const HOSTS = { live: 'https://api-fxtrade.oanda.com', practice: 'https://api-fxpractice.oanda.com' };
+const TOKEN_FORMAT = /^[0-9a-f]{32}-[0-9a-f]{32}$/i;
 const ALLOWED = [
   /^\/v3\/accounts$/,
   /^\/v3\/accounts\/[0-9A-Za-z-]+\/instruments$/,
@@ -15,6 +16,10 @@ export class OandaError extends Error {
 
 export function createOanda({ token, accountId, env = 'live', baseUrl, fetchImpl = fetch, retries = 2, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), timeoutMs = 20000 }) {
   if (!token) throw new OandaError('OANDA_TOKEN is not set', 401);
+  // Another service's key must never be sent to OANDA. Only the format is reported, never the value.
+  if (!baseUrl && !TOKEN_FORMAT.test(token)) {
+    throw new OandaError(`The saved secret ${token.startsWith('sk-') ? 'looks like an OpenAI key' : 'is not in OANDA token format'}, so it was not sent`, 401);
+  }
   const base = baseUrl ?? HOSTS[env];
   if (!base) throw new OandaError(`OANDA_ENV must be "live" or "practice"`);
   let account = accountId;

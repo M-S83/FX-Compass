@@ -22,6 +22,6 @@ permanently, tests a simple rule on them each week, and shows exactly what is an
 ## Deploy
 1. Apply `supabase/migrations/` to a new project, then deploy the `collector` function (`verify_jwt` off; it checks its own key).
 2. Turn off public sign-ups, add your user, then `insert into owners select id from auth.users where email = '...'`.
-3. Set the secret `OANDA_TOKEN` (optional: `OANDA_ACCOUNT_ID`; `OANDA_ENV` is `live` or `practice`).
+3. Set the secret `OANDA_TOKEN` (`FX` also works; optional: `OANDA_ACCOUNT_ID`; `OANDA_ENV` is `live` or `practice`).
 4. Start: `update settings set function_url = 'https://<ref>.supabase.co/functions/v1/collector'`. Set it to null to stop.
 5. `SUPABASE_URL=... SUPABASE_PUBLISHABLE_KEY=... npm run build` and host `dist/`.
