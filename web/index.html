@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FX Compass</title>
+<meta name="theme-color" content="#f4f6f5" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#101614" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon.svg"><link rel="stylesheet" href="style.css">
+<script src="supabase.js" defer></script><script type="module" src="app.js"></script>
+</head>
+<body>
+<header><h1>FX Compass</h1><p class="safe">Research only. Orders are not possible.</p><button id="out" class="quiet" hidden>Sign out</button></header>
+<form id="login" hidden>
+  <h2>Sign in</h2>
+  <label>Email <input name="email" type="email" autocomplete="username" required></label>
+  <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+  <button>Sign in</button><p id="loginError" class="bad" role="alert"></p>
+</form>
+<nav id="tabs" aria-label="Sections" hidden>
+  <a href="#status">Status</a><a href="#coverage">Coverage</a><a href="#results">Results</a><a href="#activity">Activity</a><a href="#notes">Notes</a>
+</nav>
+<p id="banner" role="status" hidden></p>
+<main id="main"></main>
+</body>
+</html>

@@ -1,0 +1,12 @@
+{
+  "name": "fx-compass",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "test:stack": "bash test/stack/run.sh",
+    "build": "node scripts/build.js"
+  },
+  "dependencies": { "@supabase/supabase-js": "^2.121.0" }
+}

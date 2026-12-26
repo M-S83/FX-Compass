@@ -1,0 +1,2 @@
+[functions.collector]
+verify_jwt = false # checked inside the function with the collector key
