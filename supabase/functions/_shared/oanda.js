@@ -7,7 +7,8 @@ const ALLOWED = [
   /^\/v3\/accounts\/[0-9A-Za-z-]+\/instruments$/,
   /^\/v3\/instruments\/[A-Z]{3}_[A-Z]{3}\/candles$/,
 ];
-export const MAX_WINDOW = 5000; // minutes per request, OANDA's candle limit
+export const MAX_WINDOW = 5000; // candles per request, OANDA's limit
+const GRANULARITY = { 1: 'M1', 60: 'H1', 1440: 'D' };
 
 export class OandaError extends Error {
   constructor(message, status = 0) { super(message); this.name = 'OandaError'; this.status = status; }
@@ -70,13 +71,21 @@ export function createOanda({ token, accountId, env = 'live', baseUrl, fetchImpl
       }
       const { instruments = [] } = await get(`/v3/accounts/${account}/instruments`);
       return instruments.filter((i) => i.type === 'CURRENCY')
-        .map((i) => ({ name: i.name, precision: i.displayPrecision }))
+        .map((i) => {
+          // Long and short rates differ from the interest gap by the broker's fee each way, so their average is the fee.
+          const fee = -(Number(i.financing?.longRate) + Number(i.financing?.shortRate)) / 2;
+          return { name: i.name, precision: i.displayPrecision, ...(Number.isFinite(fee) ? { fee } : {}) };
+        })
         .sort((a, b) => a.name.localeCompare(b.name));
     },
-    // Completed bid/ask candles in [from, to), one-minute or (step 60) hourly. firstIncomplete is where the settled data stops.
+    // Completed bid/ask candles in [from, to), one-minute, hourly (step 60) or daily (step 1440).
+    // Daily candles start at 11:00 New York (London afternoon), avoiding the wide quotes of the 17:00 close. firstIncomplete is where the settled data stops.
     async candles(name, precision, from, to, step = 1) {
-      if (![1, 60].includes(step) || !(to > from) || to - from > MAX_WINDOW * step) throw new OandaError('Bad candle window');
-      const body = await get(`/v3/instruments/${name}/candles`, { granularity: step === 60 ? 'H1' : 'M1', price: 'BA', from: from * 60, to: to * 60 });
+      if (!GRANULARITY[step] || !(to > from) || to - from > MAX_WINDOW * step) throw new OandaError('Bad candle window');
+      const body = await get(`/v3/instruments/${name}/candles`, {
+        granularity: GRANULARITY[step], price: 'BA', from: from * 60, to: to * 60,
+        ...(step === 1440 ? { dailyAlignment: 11, alignmentTimezone: 'America/New_York' } : {}),
+      });
       const rows = [];
       let firstIncomplete = null;
       for (const c of body.candles ?? []) {
