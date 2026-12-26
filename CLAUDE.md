@@ -1,9 +1,12 @@
-# FX Compass
-- This repository may be public. Never commit research results, account details, balances or anything in `private/`.
-- No order placement, ever, unless the owner explicitly starts that as a separate project. Do not widen `ALLOWED` in `oanda.js`.
-- Never ask for the OANDA token in chat. It belongs in Supabase Edge Function secrets.
-- Saved findings live in the database: run `select public.dashboard()`, `select * from notes`, `select public.scan_detail(id)`.
-- Do not merge results from overlapping scans, invent missing values, or describe a backtest as profit.
-- Changing a rule means a new `RULE` name in `scan.js`; old results stay.
-- Run `npm test` and `npm run test:stack` after changes. British English, plain words in the interface.
-- Live watcher: pretend money only. Changing its rules, limits or learning means a new `PLAN.id` in `rules.js` and a new `watch_versions` row.
+# Auto Trader
+- Practice money only. `src/broker.js` knows one address, Trading 212's practice one. Never add the live address or a setting that changes it; going live is a separate decision by the owner.
+- This repository is public. Never ask for keys in chat, and never commit keys, account details, balances, results or anything in `private/`.
+- An order is recorded before it is sent and sent once. Trading 212 does not protect against repeats, so never retry an order automatically.
+- When anything is unclear, stop trading and ask a person. Never guess whether an order went through.
+- No borrowing or short selling. Loosening `src/limits.js` needs the owner's agreement.
+- No trading rule is included until one has passed a recorded test. Practice results are not profit.
+- Run `npm test` after changes. British English, plain words in anything the owner reads.
+
+## FX Compass (previous project)
+- The owner replaced its files with this project on 26 December 2026. Its code is in this repository's history at commit `96b6ae5`.
+- Its Supabase project, collector and live watcher still run and stay read-only at OANDA with pretend money. Its rules in `git show 96b6ae5:CLAUDE.md` still apply to them. Share no keys or code paths with it.
