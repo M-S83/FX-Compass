@@ -79,11 +79,12 @@ test('the broker client can only read prices', async () => {
   assert.deepEqual(await o.instruments(), [{ name: 'EUR_USD', precision: 5 }]);
   await o.candles('EUR_USD', 5, 10, 20);
   await o.recent('EUR_USD', 5, 10);
+  assert.deepEqual((await o.markets()).map((x) => x.name), ['XAU_USD']);
   await assert.rejects(o.candles('EUR_USD/../../accounts/x/orders', 5, 10, 20), /Blocked/);
   await assert.rejects(o.recent('EUR_USD/../../accounts/x/orders', 5, 10), /Blocked/);
   assert.ok(seen.every(([, path]) => /^\/v3\/(accounts(\/[^/]+\/instruments)?|instruments\/EUR_USD\/candles)$/.test(path)));
   assert.ok(seen.every(([m]) => m === 'GET'));
-  assert.deepEqual(Object.keys(o).sort(), ['candles', 'instruments', 'recent']);
+  assert.deepEqual(Object.keys(o).sort(), ['candles', 'instruments', 'markets', 'recent']);
 });
 test('a key for another service is never sent to the broker', () => {
   const never = () => { throw new Error('sent'); };
@@ -147,4 +148,13 @@ test('session totals count every minute exactly once', () => {
   assert.equal(s.reduce((a, b) => a + b.minutes, 0), 180);
   assert.deepEqual(s.slice(0, 2).map((b) => b.minutes), [60, 120]);
   assert.ok(Math.abs(s[0].avg_spread_bp - 1) < 0.01 && Math.abs(s[1].avg_spread_bp - 2) < 0.01);
+});
+
+test('other markets are listed with overnight rates, using only the allowed read-only paths and no account number', async () => {
+  const seen = [], list = [{ name: 'EUR_USD', type: 'CURRENCY', displayPrecision: 5 }, { name: 'XAU_USD', displayName: 'Gold', type: 'METAL', marginRate: '0.05', minimumTradeSize: '1', tags: [{ type: 'ASSET_CLASS', name: 'METAL' }],
+    financing: { longRate: '-0.06', shortRate: '0.01', financingDaysOfWeek: [{ dayOfWeek: 'MONDAY', daysCharged: 1 }, { dayOfWeek: 'WEDNESDAY', daysCharged: 3 }] } }];
+  const o = createOanda({ token: 't', baseUrl: 'http://x', fetchImpl: async (u, i) => { seen.push(i.method + ' ' + new URL(u).pathname); return new Response(JSON.stringify(u.includes('/instruments') ? { instruments: list } : { accounts: [{ id: '001-004-7654321-001' }] })); } });
+  const got = await o.markets();
+  assert.deepEqual(got, [{ name: 'XAU_USD', title: 'Gold', type: 'METAL', group: 'METAL', long: -0.06, short: 0.01, days: 4, margin: 0.05, smallest: 1 }]);
+  assert.deepEqual(seen, ['GET /v3/accounts', 'GET /v3/accounts/001-004-7654321-001/instruments']); assert.doesNotMatch(JSON.stringify(got), /7654321/);
 });

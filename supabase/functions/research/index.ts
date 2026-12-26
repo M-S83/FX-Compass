@@ -24,6 +24,7 @@ Deno.serve(async (req) => {
     const { task, instruments } = await req.json();
     const oanda = createOanda({ token: (env('OANDA_TOKEN') ?? env('FX'))?.trim(), accountId: env('OANDA_ACCOUNT_ID'), env: env('OANDA_ENV') ?? 'live', baseUrl: env('FX_TEST_OANDA_URL') });
     if (task === 'fees') return reply(200, Object.fromEntries((await oanda.instruments()).map((i) => [i.name, i.fee ?? null])));
+    if (task === 'markets') return reply(200, await oanda.markets());
     const job = TASKS[task];
     if (!job || !Array.isArray(instruments)) return reply(400, { error: 'Unknown task' });
     const done = {};

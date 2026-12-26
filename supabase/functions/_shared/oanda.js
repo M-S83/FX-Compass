@@ -77,14 +77,19 @@ export function createOanda({ token, accountId, env = 'live', baseUrl, fetchImpl
     return { rows, firstIncomplete, live };
   }
 
+  async function listed() {
+    if (!account) {
+      const { accounts = [] } = await get('/v3/accounts');
+      if (!accounts.length) throw new OandaError('This token has no v20 account');
+      account = accounts[0].id;
+    }
+    const { instruments = [] } = await get(`/v3/accounts/${account}/instruments`);
+    return instruments;
+  }
+
   return {
     async instruments() {
-      if (!account) {
-        const { accounts = [] } = await get('/v3/accounts');
-        if (!accounts.length) throw new OandaError('This token has no v20 account');
-        account = accounts[0].id;
-      }
-      const { instruments = [] } = await get(`/v3/accounts/${account}/instruments`);
+      const instruments = await listed();
       return instruments.filter((i) => i.type === 'CURRENCY')
         .map((i) => {
           // Long and short rates differ from the interest gap by the broker's fee each way, so their average is the fee.
@@ -92,6 +97,14 @@ export function createOanda({ token, accountId, env = 'live', baseUrl, fetchImpl
           return { name: i.name, precision: i.displayPrecision, ...(Number.isFinite(fee) ? { fee } : {}) };
         })
         .sort((a, b) => a.name.localeCompare(b.name));
+    },
+    // Everything else the account can see (metals, indices, commodities, bonds) with yearly overnight rates. Same read-only list.
+    async markets() {
+      return (await listed()).filter((i) => i.type !== 'CURRENCY').map((i) => ({
+        name: i.name, title: i.displayName, type: i.type, group: i.tags?.find((t) => t.type === 'ASSET_CLASS')?.name ?? null,
+        long: Number(i.financing?.longRate), short: Number(i.financing?.shortRate), days: (i.financing?.financingDaysOfWeek ?? []).reduce((a, d) => a + d.daysCharged, 0),
+        margin: Number(i.marginRate), smallest: Number(i.minimumTradeSize),
+      })).sort((a, b) => a.name.localeCompare(b.name));
     },
     // Completed bid/ask candles in [from, to), one-minute, hourly (step 60) or daily (step 1440).
     // Daily candles start at 11:00 New York (London afternoon), avoiding the wide quotes of the 17:00 close. firstIncomplete is where the settled data stops.
